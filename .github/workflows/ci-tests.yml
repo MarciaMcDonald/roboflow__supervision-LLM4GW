@@ -15,76 +15,81 @@ concurrency:
 
 jobs:
   build-pkg:
-    name: Build this Package
-    uses: ./.github/workflows/build-package.yml
+    name: Call Package Build and Verification
+    uses: ./.github/workflows/build-pkg.yml
     with:
-      # only run link check on PRs from the same repo
-      link-check: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      run-link-check: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 
   run-tests:
-    name: Import Test and Pytest Run
-    # needs: build  # todo: consider using this build package for testing
-    timeout-minutes: 10
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ["ubuntu-latest", "windows-latest", "macos-latest"]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: 📥 Checkout the repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+        python-version:
+          - "3.9"
+          - "3.10"
+          - "3.11"
+          - "3.12"
+          - "3.13"
 
-      - name: 🐍 Install uv and set Python version ${{ matrix.python-version }}
-        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: ${{ matrix.python-version }}
-          activate-environment: true
+          check-latest: true
 
-      - name: 🚀 Install Packages
-        run: uv sync --frozen --group dev --extra metrics
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
 
-      - name: 📦 Run the Import test
-        run: python -c "import supervision; from supervision import assets; from supervision import metrics; print(supervision.__version__)"
+      - name: Install project, dev dependencies, and metrics extra from lockfile
+        run: uv sync --frozen --extra metrics --python ${{ matrix.python-version }}
 
-      - name: 🧪 Run the Test
-        run: pytest src/ tests/ --cov=supervision --cov-report=xml
-
-      - name: Generate Coverage Report
+      - name: Verify package imports and project version
         run: |
-          coverage xml
-          coverage report
+          uv run python -c "import supervision; print('supervision version:', supervision.__version__)"
+          uv run python -c "import supervision.assets"
+          uv run python -c "import supervision.metrics"
+
+      - name: Run tests with coverage
+        run: uv run pytest supervision tests --cov=supervision --cov-report=xml:coverage.xml --cov-report=term-missing
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7
+        if: success()
+        continue-on-error: true
+        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: "coverage.xml"
-          flags: cpu,${{ runner.os }},python${{ matrix.python-version }}
-          env_vars: OS,PYTHON
-          name: codecov-umbrella
+          files: ./coverage.xml
+          flags: cpu-${{ runner.arch }},platform-${{ runner.os }},python-${{ matrix.python-version }}
+          name: coverage-${{ runner.os }}-py${{ matrix.python-version }}
           fail_ci_if_error: false
-
-      - name: Minimize uv cache
-        run: uv cache prune --ci
+          verbose: true
 
   testing-guardian:
-    runs-on: ubuntu-latest
+    name: Aggregate Test Gate
     needs: run-tests
     if: always()
+    runs-on: ubuntu-latest
+
     steps:
-      - name: 📋 Display test result
-        run: echo "${{ needs.run-tests.result }}"
-      - name: ❌ Fail guardian on test failure
-        if: needs.run-tests.result == 'failure'
-        run: exit 1
-      # Ensure that cancelled or skipped test runs still cause this guardian job to fail,
-      # using an explicit exit code instead of relying on timeout behavior.
-      - name: ⚠️ cancelled or skipped...
-        if: contains(fromJSON('["cancelled", "skipped"]'), needs.run-tests.result)
+      - name: Evaluate run-tests result
         run: |
-          echo "run-tests job result is '${{ needs.run-tests.result }}'; failing explicitly."
-          exit 1
-      - name: ✅ tests succeeded
-        if: needs.run-tests.result == 'success'
-        run: echo "All tests completed successfully in job 'run-tests'."
+          echo "run-tests result: ${{ needs.run-tests.result }}"
+          if [ "${{ needs.run-tests.result }}" != "success" ]; then
+            echo "::error::run-tests did not succeed (result: ${{ needs.run-tests.result }})"
+            exit 1
+          fi
+          echo "run-tests succeeded; test gate passes."
