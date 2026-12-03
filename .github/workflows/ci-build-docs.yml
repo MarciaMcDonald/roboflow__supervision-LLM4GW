@@ -17,21 +17,35 @@ permissions:
 
 jobs:
   docs-build:
-    name: Test docs build
+    name: Build Documentation
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
-      - name: 📥 Checkout the repository
+      - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: 🐍 Install uv and set Python
-        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.10"
-          activate-environment: true
 
-      - name: 🏗️ Install dependencies
-        run: uv sync --frozen --group docs
+      - name: Install Poetry
+        run: pipx install poetry
 
-      - name: 🧪 Test Docs Build
-        run: mkdocs build --verbose
+      - name: Install project and documentation dependencies
+        run: poetry install --with docs --no-interaction --no-ansi
+
+      - name: Build documentation
+        shell: bash
+        run: |
+          set -o pipefail
+          poetry run mkdocs build --verbose --site-dir site 2>&1 | tee docs-build.log
+
+      - name: Upload documentation build artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: docs-build
+          path: |
+            site/
+            docs-build.log
+          if-no-files-found: error
+          retention-days: 7
