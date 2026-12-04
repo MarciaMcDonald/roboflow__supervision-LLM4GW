@@ -62,7 +62,7 @@ desktop = ["opencv-python"]
 assets = ["requests", "tqdm"]
 
 [tool.poetry.group.dev.dependencies]
-twine = "^5.1.1"
+twine = "^6.1.0"
 pytest = ">=7.2.2,<9.0.0"
 wheel = ">=0.40,<0.44"
 build = ">=0.10,<1.3"
